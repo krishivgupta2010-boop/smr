@@ -1,0 +1,210 @@
+ 
+#include <LiquidCrystal.h> 
+#include <Wire.h> 
+#include <RTClib.h> 
+ 
+// ---------------- LCD ---------------- 
+LiquidCrystal lcd(12, 11, 5, 4, 3, 2); 
+ 
+// ---------------- RTC ---------------- 
+RTC_DS3231 rtc; 
+ 
+// ---------------- Buttons ---------------- 
+#define BTN_START 10 
+#define BTN_COUNT 9 
+#define BTN_TIME  8 
+#define BTN_OK    7 
+#define BTN_STOP  A0 
+ 
+// ---------------- Buzzer ---------------- 
+#define BUZZER 6 
+ 
+// ---------------- Reminder Data ----------------
+int remindersPerDay = 1; 
+int reminderHour[3]   = {8, 14, 20}; 
+int reminderMinute[3] = {0, 0, 0}; 
+ 
+// ---------------- State Variables ---------------- 
+bool setupMode = false; 
+bool buzzing   = false; 
+ 
+int setAlarmIndex = 0; 
+bool setHour = true; 
+ 
+int lastCheckedMinute = -1; 
+bool alarmTriggeredThisMinute = false; 
+ 
+// Buzzer timing 
+unsigned long previousBuzzMillis = 0; 
+bool buzzerState = false; 
+ 
+// ---------------- Setup ---------------- 
+void setup() { 
+  lcd.begin(16, 2); 
+  Wire.begin(); 
+  rtc.begin(); 
+ 
+  pinMode(BTN_START, INPUT_PULLUP); 
+  pinMode(BTN_COUNT, INPUT_PULLUP); 
+  pinMode(BTN_TIME,  INPUT_PULLUP); 
+  pinMode(BTN_OK,    INPUT_PULLUP); 
+  pinMode(BTN_STOP,  INPUT_PULLUP); 
+ 
+  pinMode(BUZZER, OUTPUT); 
+  digitalWrite(BUZZER, LOW); 
+ 
+  lcd.clear(); 
+  lcd.print("Medicine Alert"); 
+  lcd.setCursor(0,1); 
+  lcd.print("System Ready"); 
+  delay(2000); 
+  lcd.clear(); 
+} 
+ 
+// ---------------- Loop ---------------- 
+void loop() { 
+  DateTime now = rtc.now(); 
+  unsigned long currentMillis = millis(); 
+ 
+  // ---------- NORMAL MODE ---------- 
+  if (!setupMode && !buzzing) { 
+    lcd.setCursor(0,0); 
+    lcd.print("Time "); 
+ print2(now.hour()); 
+    lcd.print(":"); 
+    print2(now.minute()); 
+    lcd.print(":"); 
+    print2(now.second()); 
+    lcd.print(" "); 
+ 
+    lcd.setCursor(0,1); 
+    print2(now.day()); 
+    lcd.print("/"); 
+    print2(now.month()); 
+    lcd.print("/"); 
+    lcd.print(now.year()); 
+    lcd.print(" "); 
+  } 
+ 
+  // ---------- ENTER SETUP ---------- 
+  if (!setupMode && buttonPressed(BTN_START)) { 
+    setupMode = true; 
+    setAlarmIndex = 0; 
+    setHour = true; 
+    lcd.clear(); 
+    lcd.print("Setup Mode"); 
+    delay(1000); 
+    lcd.clear(); 
+  } 
+ 
+  // ---------- SELECT TIMES PER DAY ---------- 
+  if (setupMode && setAlarmIndex == 0 && buttonPressed(BTN_COUNT)) { 
+    remindersPerDay++; 
+    if (remindersPerDay > 3) remindersPerDay = 1; 
+ 
+    lcd.clear(); 
+    lcd.print("Times per day"); 
+    lcd.setCursor(0,1); 
+    lcd.print(remindersPerDay); 
+    delay(800); 
+    lcd.clear(); 
+  } 
+ 
+  // ---------- SET ALARM TIMES ---------- 
+  if (setupMode) { 
+    lcd.setCursor(0,0); 
+    lcd.print("Alarm "); 
+    lcd.print(setAlarmIndex + 1); 
+    lcd.print("        "); 
+ 
+    lcd.setCursor(0,1); 
+    print2(reminderHour[setAlarmIndex]); 
+    lcd.print(":"); 
+ print2(reminderMinute[setAlarmIndex]); 
+    lcd.print(setHour ? " H " : " M "); 
+ 
+    if (buttonPressed(BTN_TIME)) { 
+      if (setHour) { 
+        reminderHour[setAlarmIndex] = 
+          (reminderHour[setAlarmIndex] + 1) % 24; 
+      } else { 
+        reminderMinute[setAlarmIndex] = 
+          (reminderMinute[setAlarmIndex] + 1) % 60; 
+      } 
+    } 
+ 
+    if (buttonPressed(BTN_OK)) { 
+      if (setHour) { 
+        setHour = false; 
+      } else { 
+        setHour = true; 
+        setAlarmIndex++; 
+ 
+        if (setAlarmIndex >= remindersPerDay) { 
+          setupMode = false; 
+          setAlarmIndex = 0; 
+          lcd.clear(); 
+          lcd.print("Saved!"); 
+          delay(1200); 
+          lcd.clear(); 
+        } 
+      } 
+    } 
+  } 
+ 
+  // ---------- CHECK REMINDER ---------- 
+  if (now.minute() != lastCheckedMinute) { 
+    lastCheckedMinute = now.minute(); 
+    alarmTriggeredThisMinute = false; 
+  } 
+ 
+  if (!buzzing && !alarmTriggeredThisMinute) { 
+    for (int i = 0; i < remindersPerDay; i++) { 
+      if (now.hour() == reminderHour[i] && 
+          now.minute() == reminderMinute[i]) { 
+ 
+        buzzing = true; 
+        alarmTriggeredThisMinute = true; 
+        previousBuzzMillis = currentMillis; 
+        buzzerState = false; 
+        break; 
+      } 
+    }
+ } 
+ 
+  // ---------- BUZZER (1-second interval) ---------- 
+  if (buzzing) { 
+    lcd.clear(); 
+    lcd.print("Take Medicine"); 
+    lcd.setCursor(0,1); 
+    lcd.print("Press STOP"); 
+ 
+    if (currentMillis - previousBuzzMillis >= 1000) { 
+      previousBuzzMillis = currentMillis; 
+      buzzerState = !buzzerState; 
+      digitalWrite(BUZZER, buzzerState); 
+    } 
+ 
+    if (buttonPressed(BTN_STOP)) { 
+      buzzing = false; 
+      buzzerState = false; 
+      digitalWrite(BUZZER, LOW); 
+      lcd.clear(); 
+    } 
+  } 
+} 
+ 
+// ---------------- Helper Functions ---------------- 
+bool buttonPressed(int pin) { 
+  if (digitalRead(pin) == LOW) { 
+    delay(200); 
+    while (digitalRead(pin) == LOW); 
+    return true; 
+  } 
+  return false; 
+} 
+ 
+void print2(int num) { 
+  if (num < 10) lcd.print("0"); 
+  lcd.print(num); 
+} 
